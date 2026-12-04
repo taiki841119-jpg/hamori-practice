@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ハモリ練習室</title>
+<style>
+:root{--bg:#14171f;--card:#1e2330;--line:#333b4f;--fg:#eef1f7;--sub:#9aa4bb;--ok:#4ade80;--mid:#facc15;--ng:#f87171;--ac:#7aa2ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:16px}h1{font-size:20px;margin:4px 0}
+.card{background:var(--card);border-radius:12px;padding:14px;margin:12px 0}
+button,select{font:inherit;color:var(--fg);background:#2a3144;border:1px solid var(--line);border-radius:8px;padding:8px 14px;margin:3px}
+button{cursor:pointer}button.on,button.main{background:var(--ac);color:#0b1020;border-color:var(--ac)}
+label{display:inline-block;margin-right:8px;color:var(--sub)}
+.big{font-size:44px;font-weight:700;text-align:center}.sub{color:var(--sub);text-align:center}
+.meter{position:relative;height:26px;background:#11141c;border-radius:13px;margin:10px 0}
+.zone{position:absolute;top:0;bottom:0;background:#4ade8033}.needle{position:absolute;top:-3px;width:6px;height:32px;margin-left:-3px;border-radius:3px;background:var(--fg);left:50%;opacity:0}
+.bar{height:8px;background:#11141c;border-radius:4px}.bar i{display:block;height:100%;width:0;background:var(--ok);border-radius:4px}
+canvas{width:100%;height:300px;background:#11141c;border-radius:8px;display:block}
+[hidden]{display:none!important}
+</style>
+</head>
+<body><main>
+<h1>ハモリ練習室</h1>
+<div style="color:var(--sub)">必ずイヤホンを使ってください(伴奏をマイクが拾うと判定がずれます)。</div>
+<div class="card">
+ <button id="mic" class="main">🎤 マイクを開始</button> <span id="micState" style="color:var(--sub)">未接続</span><br>
+ <label>声の高さ <select id="range"><option value="48">低め</option><option value="55">中くらい</option><option value="60" selected>高め</option></select></label>
+ <label>判定の厳しさ <select id="tol"><option value="35">やさしい ±35</option><option value="20" selected>ふつう ±20</option><option value="10">厳しい ±10</option></select></label>
+ <label>調律 <select id="tune"><option value="eq">平均律(ピアノと同じ)</option><option value="just">純正律(よく溶ける)</option></select></label>
+</div>
+<div><button class="tab on" data-t="chord">① 和音の3度・5度</button><button class="tab" data-t="harm">② メロディーにハモる</button></div>
+
+<section id="chord" class="card">
+ <label>ルート <select id="root"></select></label>
+ <label>和音 <select id="qual"><option value="maj">メジャー</option><option value="min">マイナー</option></select></label>
+ <label>狙う音 <select id="deg"><option value="1">3度</option><option value="2">5度</option><option value="0">ルート</option><option value="r">おまかせ</option></select></label>
+ <label>聞こえる音 <select id="hear"><option value="full">3音すべて</option><option value="drop" selected>狙う音を抜く</option><option value="root">ルートだけ</option></select></label><br>
+ <button id="play" class="main">▶ 和音を鳴らす</button><button id="model">お手本の音</button><button id="next">次の問題</button><button id="stop1">■ 止める</button>
+ <div class="big" id="target">—</div><div class="sub" id="now">和音を鳴らして、狙う音を歌ってください</div>
+ <div class="meter"><div class="zone" id="zone"></div><div class="needle" id="needle"></div></div>
+ <div class="bar"><i id="hold"></i></div>
+ <div class="sub">範囲内で1.5秒キープすると成功 ／ 成功 <b id="score">0</b> 回</div>
+</section>
+
+<section id="harm" class="card" hidden>
+ <label>曲 <select id="song"></select></label>
+ <label>練習 <select id="level">
+  <option value="long">1. 和音の音を伸ばす</option><option value="up">2. 3度上を追う</option><option value="down">3. 3度下を追う</option><option value="free">4. アドリブ</option></select></label>
+ <label>速さ <select id="bpm"><option>60</option><option selected>76</option><option>92</option></select></label>
+ <label><input type="checkbox" id="guide" checked>お手本の音を鳴らす</label><br>
+ <button id="start" class="main">▶ スタート</button><button id="stop2">■ 止める</button><button id="replay" disabled>🔁 自分の声を伴奏と聴き返す</button>
+ <div class="sub" id="help"></div>
+ <canvas id="cv"></canvas>
+ <div class="sub" id="live">　</div><div class="sub" id="result"></div>
+ <div style="color:var(--sub);font-size:13px">灰色の線=主旋律 ／ 薄い帯=その時の和音の音 ／ 青枠=お手本 ／ 点=あなたの声(緑:狙いどおり、黄:音階内、赤:外れ)</div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const NAMES=['ド','ド#','レ','ミ♭','ミ','ファ','ファ#','ソ','ラ♭','ラ','シ♭','シ'];
+const name=m=>NAMES[((Math.round(m)%12)+12)%12];
+const freq=m=>440*Math.pow(2,(m-69)/12);
+const toMidi=f=>69+12*Math.log2(f/440);
+// オクターブ違いを許して差をセントで返す
+const octDiff=(m,t)=>{let d=(m-t)%12;if(d>6)d-=12;if(d<-6)d+=12;return d*100};
+function detect(buf,sr){ // YIN
+ const W=buf.length>>1,max=Math.min(W,Math.floor(sr/70)),min=Math.floor(sr/1000);
+ let rms=0;for(const v of buf)rms+=v*v;if(Math.sqrt(rms/buf.length)<0.01)return 0;
+ const d=new Float32Array(max);let sum=0;d[0]=1;
+ for(let t=1;t<max;t++){let s=0;for(let i=0;i<W;i++){const x=buf[i]-buf[i+t];s+=x*x}sum+=s;d[t]=sum?s*t/sum:1}
+ for(let t=min;t<max-1;t++)if(d[t]<0.15){while(t+1<max-1&&d[t+1]<d[t])t++;
+  const a=d[t-1],b=d[t],c=d[t+1],den=a-2*b+c;return sr/(t+(den?(a-c)/(2*den):0))}
+ return 0;
+}
+// 和音内の音の高さ(純正律は比率から求めた補正)
+function chordNotes(root,q){
+ const just=$('tune').value==='just',iv=q==='min'?[0,3,7]:[0,4,7];
+ const adj=just?(q==='min'?[0,.156,.02]:[0,-.137,.02]):[0,0,0];
+ return iv.map((v,i)=>root+v+adj[i]);
+}
+let ac,an,stream,buf,pitch=0,hist=[],voices=[];
+function ctx(){ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();return ac}
+function tone(m,at,dur,vol,type='triangle'){
+ const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=freq(m);
+ g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(vol,at+.04);g.gain.setValueAtTime(vol,at+Math.max(.05,dur-.08));g.gain.linearRampToValueAtTime(0,at+dur);
+ o.connect(g).connect(ac.destination);o.start(at);o.stop(at+dur+.02);voices.push(o);
+}
+function hush(){voices.forEach(o=>{try{o.stop();o.disconnect()}catch(e){}});voices=[]}
+async function startMic(){
+ if(stream)return true;
+ try{ctx();stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  an=ac.createAnalyser();an.fftSize=2048;ac.createMediaStreamSource(stream).connect(an);buf=new Float32Array(2048);
+  $('micState').textContent='接続しました';return true;
+ }catch(e){$('micState').textContent='マイクを使えません。ブラウザの許可設定を確認してください('+e.name+')';return false}
+}
+$('mic').onclick=startMic;
+
+/* ① 和音練習 */
+for(let i=0;i<12;i++)$('root').add(new Option(NAMES[i],i));
+let deg=1,held=0,done=false,score=0,last=0;
+function q1(){const r=+$('range').value+((+$('root').value-+$('range').value)%12+12)%12;return chordNotes(r,$('qual').value)}
+function setup(){const v=$('deg').value;deg=v==='r'?1+Math.floor(Math.random()*2):+v;held=0;done=false;
+ const n=q1();$('target').textContent=['ルート','3度','5度'][deg]+'を歌う';
+ $('now').textContent=name(n[0])+($('qual').value==='min'?'マイナー':'メジャー')+'の和音';
+ const t=+$('tol').value;$('zone').style.left=(50-t/2)+'%';$('zone').style.width=t+'%'}
+function playChord(){ctx();hush();held=0;done=false;const n=q1(),h=$('hear').value,at=ac.currentTime+.05;
+ n.forEach((m,i)=>{if(h==='root'&&i)return;if(h==='drop'&&i===deg&&deg)return;tone(m-12,at,8,.09)})}
+$('play').onclick=async()=>{await startMic();playChord()};
+$('model').onclick=()=>{ctx();tone(q1()[deg],ac.currentTime+.05,1.5,.2,'sine')};
+$('next').onclick=()=>{if($('deg').value==='r'){$('root').value=Math.floor(Math.random()*12);$('qual').value=Math.random()<.5?'maj':'min'}hush();setup()};
+$('stop1').onclick=hush;
+['root','qual','deg','tol','tune','range'].forEach(id=>$(id).addEventListener('change',()=>{hush();setup()}));
+
+/* ② ハモリ練習: [音(0=ド), 拍数] */
+const C=[0,'maj'],F=[5,'maj'],G=[7,'maj'],Am=[9,'min'],Dm=[2,'min'],Em=[4,'min'];
+const SONGS=[
+ {n:'きらきら星',mel:[[0,1],[0,1],[7,1],[7,1],[9,1],[9,1],[7,2],[5,1],[5,1],[4,1],[4,1],[2,1],[2,1],[0,2]],ch:[C,C,F,C,F,C,G,C]},
+ {n:'練習曲A(ゆったり)',mel:[[4,2],[5,2],[7,3],[4,1],[9,2],[7,2],[5,2],[2,2],[4,2],[7,2],[9,3],[7,1],[5,2],[2,2],[0,4]],ch:[C,C,C,C,F,C,Dm,G,C,Em,Am,Am,F,G,C,C]},
+];
+SONGS.forEach((s,i)=>$('song').add(new Option(s.n,i)));
+const SCALE=[0,2,4,5,7,9,11];
+// ハ長調の音階で2つ上/下。和音とぶつかる時は近い和音の音へ
+function third(m,dir,ch){
+ const o=Math.floor(m/12),i=SCALE.indexOf(m-12*o)+2*dir,k=o*12+Math.floor(i/7)*12+SCALE[((i%7)+7)%7];
+ const tones=chordNotes(ch[0],ch[1]).map(x=>((Math.round(x)%12)+12)%12);
+ if(tones.includes(((k%12)+12)%12))return k;
+ for(const d of [dir,-dir,2*dir,-2*dir]){const c=k+d;if(c!==m&&tones.includes(((c%12)+12)%12))return c}
+ return k;
+}
+// 曲を1拍ごとに展開する
+function build(){
+ const s=SONGS[+$('song').value],lv=$('level').value,base=12*Math.round(+$('range').value/12),beats=[],notes=[];let b=0,prev=null;
+ for(const [p,len] of s.mel){notes.push({s:b,len,m:base+p});for(let i=0;i<len;i++,b++)beats.push({mel:base+p,ch:s.ch[Math.floor(b/2)]})}
+ for(let i=0;i<beats.length;i+=2){
+  const x=beats[i],tones=chordNotes(base+x.ch[0],x.ch[1]);
+  // 伸ばす練習: 主旋律と重ならない和音の音のうち、前の音に近いもの
+  const cand=tones.flatMap(t=>[t-12,t,t+12]).filter(t=>Math.abs(octDiff(t,x.mel))>50);
+  const want=prev??base+4;cand.sort((a,c)=>Math.abs(a-want)-Math.abs(c-want));prev=cand[0];
+  for(let j=i;j<i+2&&j<beats.length;j++){const y=beats[j];y.tones=chordNotes(base+y.ch[0],y.ch[1]);
+   if(lv==='long')y.guide=prev;
+   else if(lv!=='free'){const g=third(y.mel,lv==='up'?1:-1,y.ch),pc=((g%12)+12)%12;
+    const t=y.tones.find(t=>((Math.round(t)%12)+12)%12===pc);y.guide=t===undefined?g:g+(t-Math.round(t))}
+  }
+ }
+ return {beats,notes,base};
+}
+let song=build(),run=null,trace=[],rec=null,take=null,takeURL=null,player=null;
+const HELP={long:'和音が変わるまで、青枠の音をまっすぐ伸ばします。',up:'主旋律の約3度上を歌います(和音に合わせて一部調整)。',down:'主旋律の約3度下を歌います(和音に合わせて一部調整)。',free:'自由にハモってください。帯の上(和音の音)に乗れば緑です。'};
+function schedule(withGuide){
+ ctx();hush();const spb=60/+$('bpm').value,t0=ac.currentTime+.1,lead=4*spb;
+ for(let i=0;i<4;i++)tone(song.base+(i?19:24),t0+i*spb,.08,.15,'square');
+ song.notes.forEach(n=>tone(n.m,t0+lead+n.s*spb,n.len*spb*.95,.13));
+ song.beats.forEach((b,i)=>{if(i%2===0)b.tones.forEach(m=>tone(m-12,t0+lead+i*spb,2*spb,.04,'sine'));
+  if(withGuide&&b.guide!==undefined)tone(b.guide,t0+lead+i*spb,spb*.95,.06,'sine')});
+ return {t0,start:t0+lead,spb,end:t0+lead+song.beats.length*spb};
+}
+function stopSong(){hush();if(player){player.pause();player=null}if(rec&&rec.state==='recording')rec.stop();run=null}
+$('start').onclick=async()=>{
+ if(!await startMic())return;stopSong();song=build();trace=[];take=null;$('replay').disabled=true;$('result').textContent='';
+ run={...schedule($('guide').checked),good:0,ok:0,total:0,unison:0,mode:'sing'};
+ if(window.MediaRecorder){const chunks=[],r=new MediaRecorder(stream),delay=run.t0;
+  r.ondataavailable=e=>chunks.push(e.data);
+  r.onstop=()=>{take={lag:r.startedAt-delay};if(takeURL)URL.revokeObjectURL(takeURL);takeURL=URL.createObjectURL(new Blob(chunks,{type:r.mimeType}));$('replay').disabled=false};
+  r.start();r.startedAt=ac.currentTime;rec=r}
+};
+$('replay').onclick=()=>{stopSong();run={...schedule(false),mode:'replay'};player=new Audio(takeURL);
+ const p=player;setTimeout(()=>{if(player===p)p.play()},(0.1+take.lag)*1000)};
+$('stop2').onclick=stopSong;
+['song','level','bpm','range','tune'].forEach(id=>$(id).addEventListener('change',()=>{if(rec)rec.onstop=null;stopSong();song=build();trace=[];$('replay').disabled=true;$('help').textContent=HELP[$('level').value];$('result').textContent=''}));
+function judge(m,b){
+ const tol=+$('tol').value;
+ if(b.guide!==undefined){if(Math.abs(octDiff(m,b.guide))<=tol)return 'good'}
+ else if(Math.abs(octDiff(m,b.mel))>50&&b.tones.some(t=>Math.abs(octDiff(m,t))<=tol))return 'good';
+ return SCALE.some(s=>Math.abs(octDiff(m,s))<=tol)?'ok':'ng';
+}
+const COL={good:'#4ade80',ok:'#facc15',ng:'#f87171'};
+function draw(pos){
+ const cv=$('cv'),r=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(!w)return;
+ if(cv.width!==Math.round(w*r)){cv.width=Math.round(w*r);cv.height=Math.round(h*r)}
+ const g=cv.getContext('2d');g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,w,h);
+ const lo=song.base-8,hi=song.base+18,rh=h/(hi-lo),Y=m=>h-(m-lo)*rh,bw=64,X=b=>w*.3+(b-pos)*bw;
+ song.beats.forEach((b,i)=>{const x=X(i);if(x>w||x+bw<0)return;
+  g.fillStyle='#7aa2ff22';b.tones.forEach(t=>[-12,0,12].forEach(o=>g.fillRect(x,Y(t+o)-rh/2,bw,rh)));
+  if(b.guide!==undefined){g.strokeStyle='#7aa2ff';g.lineWidth=2;g.strokeRect(x+1,Y(b.guide)-rh/2,bw-2,rh)}
+  if(i%2===0){g.fillStyle='#9aa4bb';g.font='12px sans-serif';g.fillText(name(b.ch[0])+(b.ch[1]==='min'?'m':''),x+3,13)}});
+ g.fillStyle='#c3c9d8';song.notes.forEach(n=>g.fillRect(X(n.s),Y(n.m)-2,n.len*bw-4,4));
+ trace.forEach(p=>{g.fillStyle=COL[p.j];g.fillRect(X(p.b),Y(p.m)-2,3,4)});
+ g.fillStyle='#ffffff66';g.fillRect(w*.3,0,1,h);
+}
+function loop(ts){
+ const dt=Math.min(.1,(ts-last)/1000);last=ts;
+ if(an){an.getFloatTimeDomainData(buf);const f=detect(buf,ac.sampleRate);
+  if(f){hist.push(toMidi(f));if(hist.length>5)hist.shift();pitch=[...hist].sort((a,b)=>a-b)[hist.length>>1]}else{hist=[];pitch=0}}
+ if(!$('chord').hidden){
+  const t=q1()[deg];
+  if(pitch){const c=octDiff(pitch,t),tol=+$('tol').value,ok=Math.abs(c)<=tol;
+   $('needle').style.opacity=1;$('needle').style.left=(50+Math.max(-50,Math.min(50,c/2)))+'%';
+   $('needle').style.background=ok?COL.good:Math.abs(c)<100?COL.mid:COL.ng;
+   $('now').textContent='あなた: '+name(pitch)+' ／ '+(ok?'ぴったり':(c>0?'高い +':'低い ')+Math.round(c)+' セント');
+   if(!done){held=ok?held+dt:Math.max(0,held-dt*2);if(held>=1.5){done=true;$('score').textContent=++score;$('target').textContent='成功！'}}
+  }else{$('needle').style.opacity=0;if(!done)held=Math.max(0,held-dt)}
+  $('hold').style.width=Math.min(100,held/1.5*100)+'%';
+ }else{
+  let pos=0;
+  if(run){pos=(ac.currentTime-run.start)/run.spb;const i=Math.floor(pos),b=song.beats[i];
+   if(run.mode==='sing'&&b){run.total+=dt;
+    if(pitch){const j=judge(pitch,b),d=Math.round((pitch-b.mel));trace.push({b:pos,m:pitch,j});
+     if(j!=='ng')run[j]+=dt;const uni=Math.abs(octDiff(pitch,b.mel))<=50;if(uni)run.unison+=dt;
+     $('live').textContent=name(pitch)+' ／ '+(uni?'主旋律と同じ音':'主旋律から'+(d>0?'+':'')+d+'半音')}
+    else $('live').textContent='　'}
+   if(ac.currentTime>run.end){if(run.mode==='sing'&&run.total){const p=v=>Math.round(v/run.total*100);
+      $('result').textContent=`結果: 狙いどおり ${p(run.good)}% ／ 音階内 ${p(run.ok)}% ／ 主旋律と同じ音 ${p(run.unison)}%`}
+    if(rec&&rec.state==='recording')rec.stop();run=null}
+  }else if(trace.length)pos=song.beats.length;
+  draw(pos);
+ }
+ requestAnimationFrame(loop);
+}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{stopSong();document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
+ ['chord','harm'].forEach(id=>$(id).hidden=id!==b.dataset.t)});
+$('help').textContent=HELP[$('level').value];setup();requestAnimationFrame(loop);
+</script>
+</body></html>
