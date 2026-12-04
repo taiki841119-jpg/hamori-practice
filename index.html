@@ -16,6 +16,11 @@ label{display:inline-block;margin-right:8px;color:var(--sub)}
 .zone{position:absolute;top:0;bottom:0;background:#4ade8033}.needle{position:absolute;top:-3px;width:6px;height:32px;margin-left:-3px;border-radius:3px;background:var(--fg);left:50%;opacity:0}
 .bar{height:8px;background:#11141c;border-radius:4px}.bar i{display:block;height:100%;width:0;background:var(--ok);border-radius:4px}
 canvas{width:100%;height:300px;background:#11141c;border-radius:8px;display:block}
+input[type=text]{font:inherit;color:var(--fg);background:#2a3144;border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;margin:3px 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:10px 0}
+.chip{min-width:64px;padding:6px 10px;border-radius:8px;background:#11141c;border:2px solid transparent;text-align:center}
+.chip small{display:block;color:var(--sub);font-size:12px;min-height:1.2em}
+.chip.cur{border-color:var(--ac)}.chip.g{background:#4ade8033}.chip.y{background:#facc1533}.chip.r{background:#f8717133}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -28,7 +33,7 @@ canvas{width:100%;height:300px;background:#11141c;border-radius:8px;display:bloc
  <label>判定の厳しさ <select id="tol"><option value="35">やさしい ±35</option><option value="20" selected>ふつう ±20</option><option value="10">厳しい ±10</option></select></label>
  <label>調律 <select id="tune"><option value="eq">平均律(ピアノと同じ)</option><option value="just">純正律(よく溶ける)</option></select></label>
 </div>
-<div><button class="tab on" data-t="chord">① 和音の3度・5度</button><button class="tab" data-t="harm">② メロディーにハモる</button></div>
+<div><button class="tab on" data-t="chord">① 和音の3度・5度</button><button class="tab" data-t="harm">② メロディーにハモる</button><button class="tab" data-t="prog">③ コード進行</button></div>
 
 <section id="chord" class="card">
  <label>ルート <select id="root"></select></label>
@@ -53,6 +58,25 @@ canvas{width:100%;height:300px;background:#11141c;border-radius:8px;display:bloc
  <canvas id="cv"></canvas>
  <div class="sub" id="live">　</div><div class="sub" id="result"></div>
  <div style="color:var(--sub);font-size:13px">灰色の線=主旋律 ／ 薄い帯=その時の和音の音 ／ 青枠=お手本 ／ 点=あなたの声(緑:狙いどおり、黄:音階内、赤:外れ)</div>
+</section>
+
+<section id="prog" class="card" hidden>
+ <label id="pkeyl">キー <select id="pkey"></select></label>
+ <label>進行 <select id="ppreset"></select></label>
+ <label id="pcustoml" hidden style="display:block">コード進行を入力(スペース区切り・最大16個。例: Dm7 G7 Cmaj7)<input type="text" id="pcustom" value="Dm7 G7 Cmaj7 Cmaj7" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+ <div class="sub" id="perr" style="color:var(--ng)"></div>
+ <label>狙う音 <select id="pdeg"><option value="1">3度</option><option value="2">5度</option><option value="3">7度(なければ5度)</option><option value="0">ルート</option><option value="r">おまかせ</option><option value="any">自由(和音の音ならどれでも)</option></select></label>
+ <label>聞こえる音 <select id="phear"><option value="drop" selected>狙う音を抜く</option><option value="full">全部鳴らす</option></select></label>
+ <label>1コード <select id="pbeats"><option value="2">2拍</option><option value="4" selected>4拍</option></select></label>
+ <label>速さ <select id="pbpm"><option>60</option><option selected>76</option><option>92</option></select></label>
+ <label>くり返し <select id="prep"><option value="1">1周</option><option value="2" selected>2周</option><option value="4">4周</option></select></label>
+ <label><input type="checkbox" id="pguide" checked>お手本の音を鳴らす</label><br>
+ <button id="pstart" class="main">▶ スタート</button><button id="pstop">■ 止める</button>
+ <div class="chips" id="chips"></div>
+ <div class="big" id="pbig">—</div><div class="sub" id="ptarget">　</div><div class="sub" id="pnow">　</div>
+ <div class="meter"><div class="zone" id="pzone"></div><div class="needle" id="pneedle"></div></div>
+ <div class="sub" id="presult"></div>
+ <div style="color:var(--sub);font-size:13px">スタートするとカウント4拍のあと、コードが順に鳴ります。狙う音(オクターブ違いもOK)を歌ってください。使えるコード: C, Cm, C6, Cm6, C7, Cmaj7, Cm7, Cm7b5, Cdim, Cdim7, Caug, Csus4 など(#・bも可)。このモードは平均律で判定します。</div>
 </section>
 </main>
 <script>
@@ -187,6 +211,96 @@ function draw(pos){
  trace.forEach(p=>{g.fillStyle=COL[p.j];g.fillRect(X(p.b),Y(p.m)-2,3,4)});
  g.fillStyle='#ffffff66';g.fillRect(w*.3,0,1,h);
 }
+/* ③ コード進行(コードネーム・4和音・キー対応) */
+const LET=['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+const QUAL={'':[0,4,7],m:[0,3,7],'6':[0,4,7,9],m6:[0,3,7,9],'7':[0,4,7,10],maj7:[0,4,7,11],m7:[0,3,7,10],m7b5:[0,3,6,10],dim:[0,3,6],dim7:[0,3,6,9],aug:[0,4,8],sus4:[0,5,7],mmaj7:[0,3,7,11],'7sus4':[0,5,7,10]};
+const QALIAS={M7:'maj7',Maj7:'maj7','Δ':'maj7','Δ7':'maj7',min:'m',min7:'m7',mi7:'m7','ø':'m7b5',maj:'',M:'',mM7:'mmaj7',sus:'sus4','7sus':'7sus4'};
+const IVL={0:'ルート',1:'♭2度',2:'2度',3:'♭3度',4:'3度',5:'4度',6:'♭5度',7:'5度',8:'♯5度',9:'6度',10:'♭7度',11:'7度'};
+const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+// キー(主音)からの距離 [半音, コード種類]
+const PRESETS=[
+ ['II-V-I(IIm7 - V7 - Imaj7)',[[2,'m7'],[7,'7'],[0,'maj7']]],
+ ['I-VI-II-V(Imaj7 - VIm7 - IIm7 - V7)',[[0,'maj7'],[9,'m7'],[2,'m7'],[7,'7']]],
+ ['III-VI-II-V-I(IIIm7 - VIm7 - IIm7 - V7 - Imaj7)',[[4,'m7'],[9,'m7'],[2,'m7'],[7,'7'],[0,'maj7']]],
+ ['IV-V-III-VI(王道進行)',[[5,'maj7'],[7,'7'],[4,'m7'],[9,'m7']]],
+ ['I-IV-V-I(3和音)',[[0,''],[5,''],[7,''],[0,'']]],
+ ['I-V-VI-IV(3和音)',[[0,''],[7,''],[9,'m'],[5,'']]],
+ ['マイナー II-V-I(キー=マイナーの主音)',[[2,'m7b5'],[7,'7'],[0,'m7']]]];
+function parseChord(s){
+ s=s.replace(/♭/g,'b').replace(/♯/g,'#');
+ const m=/^([A-G])([#b]?)(.*)$/.exec(s);if(!m)return null;
+ let q=has(QALIAS,m[3])?QALIAS[m[3]]:m[3];if(!has(QUAL,q))return null;
+ const root=({C:0,D:2,E:4,F:5,G:7,A:9,B:11}[m[1]]+(m[2]==='#'?1:m[2]==='b'?-1:0)+12)%12;
+ return {root,q,iv:QUAL[q],name:m[1]+m[2].replace('b','♭')+q.replace('b5','♭5')};
+}
+for(let i=0;i<12;i++)$('pkey').add(new Option(LET[i]+'('+NAMES[i]+')',i));
+PRESETS.forEach((p,i)=>$('ppreset').add(new Option(p[0],i)));$('ppreset').add(new Option('自分で入力','custom'));
+let pch=[],prun=null;
+function ptones(c){const lo=+$('range').value,r=lo+((c.root-lo)%12+12)%12;return c.iv.map(v=>r+v)}
+function pickTarget(c,mode){const n=c.iv.length;if(mode==='any')return -1;if(mode==='r')return 1+Math.floor(Math.random()*(n-1));return Math.min(+mode,n-1)}
+function pZone(){const t=+$('tol').value;$('pzone').style.left=(50-t/2)+'%';$('pzone').style.width=t+'%'}
+function renderChips(cur,agg){const box=$('chips');box.innerHTML='';
+ pch.forEach((c,i)=>{const d=document.createElement('div'),b=document.createElement('b'),s=document.createElement('small');
+  d.className='chip'+(i===cur?' cur':'');b.textContent=c.name;s.textContent=agg&&agg[i]?agg[i].p+'%':'';
+  if(agg&&agg[i])d.classList.add(agg[i].p>=50?'g':agg[i].p>=25?'y':'r');
+  d.append(b,s);box.append(d)})}
+function stopProg(){hush();prun=null;$('pnow').textContent='　'}
+function pRebuild(){
+ stopProg();const sel=$('ppreset').value,custom=sel==='custom',out=[];let bad=null;
+ if(custom){for(const w of $('pcustom').value.split(/[\s,|、\-　]+/).filter(Boolean)){const c=parseChord(w);if(!c){bad=w;break}out.push(c)}}
+ else{const k=+$('pkey').value;for(const [o,q] of PRESETS[+sel][1])out.push(parseChord(LET[(k+o)%12]+q))}
+ pch=out.slice(0,16);
+ $('pkeyl').hidden=custom;$('pcustoml').hidden=!custom;
+ $('perr').textContent=bad?'「'+bad+'」は読み取れません。例: C Dm7 G7 Cmaj7 Bbm7b5':(pch.length?'':'コードを入力してください');
+ renderChips(-1);pZone();$('pbig').textContent=pch.length?pch[0].name:'—';$('ptarget').textContent='スタートを押してください';$('presult').textContent='';
+}
+function showChord(it){const t=it.tgt;
+ $('pbig').textContent=it.c.name;
+ $('ptarget').textContent=t<0?'和音の音ならどれでもOK':'狙う音: '+IVL[it.c.iv[t]]+'('+name(it.tones[t])+')'}
+$('pstart').onclick=async()=>{
+ if(!await startMic()||!pch.length)return;stopSong();stopProg();
+ const rep=+$('prep').value,bpc=+$('pbeats').value,spb=60/+$('pbpm').value,mode=$('pdeg').value,drop=$('phear').value==='drop',guide=$('pguide').checked;
+ ctx();hush();
+ const items=[];for(let k=0;k<rep;k++)pch.forEach(c=>{const tones=ptones(c);items.push({c,tones,tgt:pickTarget(c,mode),good:0,ok:0,time:0})});
+ const t0=ac.currentTime+.1,lead=4*spb,base=12*Math.round(+$('range').value/12);
+ for(let i=0;i<4;i++)tone(base+(i?19:24),t0+i*spb,.08,.15,'square');
+ items.forEach((it,i)=>{const at=t0+lead+i*bpc*spb;
+  it.tones.forEach((m,j)=>{if(drop&&j===it.tgt&&j>0)return;tone(m-12,at,bpc*spb*.98,.07)});
+  if(guide&&it.tgt>=0)tone(it.tones[it.tgt],at,bpc*spb*.95,.06,'sine')});
+ prun={items,start:t0+lead,spb,bpc,end:t0+lead+items.length*bpc*spb,cur:-1};
+ $('presult').textContent='';pZone();renderChips(-1);
+};
+$('pstop').onclick=stopProg;
+function pFinish(){
+ const r=prun;let T=0,G=0,O=0;const agg=pch.map(()=>({t:0,g:0}));
+ r.items.forEach((it,i)=>{T+=it.time;G+=it.good;O+=it.ok;const a=agg[i%pch.length];a.t+=it.time;a.g+=it.good});
+ const p=v=>T?Math.round(v/T*100):0;
+ $('presult').textContent=`結果: 狙いどおり ${p(G)}% ／ 和音の別の音 ${p(O)}%`;
+ renderChips(-1,agg.map(a=>({p:a.t?Math.round(a.g/a.t*100):0})));
+ $('pbig').textContent='おつかれさま';$('ptarget').textContent='チップの%は、そのコードで狙いどおりに歌えた割合です';$('pnow').textContent='　';$('pneedle').style.opacity=0;
+ hush();prun=null;
+}
+function progTick(dt){
+ const r=prun;if(!r)return;
+ const now=ac.currentTime,pos=(now-r.start)/r.spb;
+ if(pos<0){$('pbig').textContent='カウント中…';$('ptarget').textContent='　';return}
+ if(now>r.end){pFinish();return}
+ const i=Math.min(r.items.length-1,Math.floor(pos/r.bpc)),it=r.items[i];
+ if(i!==r.cur){r.cur=i;showChord(it);renderChips(i%pch.length)}
+ it.time+=dt;
+ if(pitch){const tol=+$('tol').value,tones=it.tones;
+  const t=it.tgt>=0?tones[it.tgt]:tones.reduce((a,b)=>Math.abs(octDiff(pitch,b))<Math.abs(octDiff(pitch,a))?b:a);
+  const c=octDiff(pitch,t),ok=Math.abs(c)<=tol;
+  $('pneedle').style.opacity=1;$('pneedle').style.left=(50+Math.max(-50,Math.min(50,c/2)))+'%';
+  $('pneedle').style.background=ok?COL.good:Math.abs(c)<100?COL.mid:COL.ng;
+  $('pnow').textContent='あなた: '+name(pitch)+' ／ '+(ok?'ぴったり':(c>0?'高い +':'低い ')+Math.round(c)+' セント');
+  if(ok)it.good+=dt;else if(tones.some(x=>Math.abs(octDiff(pitch,x))<=tol))it.ok+=dt;
+ }else{$('pneedle').style.opacity=0;$('pnow').textContent='　'}
+}
+['pkey','ppreset','pdeg','pbeats','pbpm','prep','phear','tol','range'].forEach(id=>$(id).addEventListener('change',pRebuild));
+$('pcustom').addEventListener('input',pRebuild);
+pRebuild();
+
 function loop(ts){
  const dt=Math.min(.1,(ts-last)/1000);last=ts;
  if(an){an.getFloatTimeDomainData(buf);const f=detect(buf,ac.sampleRate);
@@ -200,6 +314,7 @@ function loop(ts){
    if(!done){held=ok?held+dt:Math.max(0,held-dt*2);if(held>=1.5){done=true;$('score').textContent=++score;$('target').textContent='成功！'}}
   }else{$('needle').style.opacity=0;if(!done)held=Math.max(0,held-dt)}
   $('hold').style.width=Math.min(100,held/1.5*100)+'%';
+ }else if(!$('prog').hidden){progTick(dt)
  }else{
   let pos=0;
   if(run){pos=(ac.currentTime-run.start)/run.spb;const i=Math.floor(pos),b=song.beats[i];
@@ -216,8 +331,8 @@ function loop(ts){
  }
  requestAnimationFrame(loop);
 }
-document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{stopSong();document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
- ['chord','harm'].forEach(id=>$(id).hidden=id!==b.dataset.t)});
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{stopSong();stopProg();document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
+ ['chord','harm','prog'].forEach(id=>$(id).hidden=id!==b.dataset.t)});
 $('help').textContent=HELP[$('level').value];setup();requestAnimationFrame(loop);
 </script>
 </body></html>
